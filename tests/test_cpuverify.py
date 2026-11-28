@@ -1,14 +1,20 @@
 """The host verifier (llm.verify(..., cpu=True): compiled core zk/cuda/vcore.cpp, no GPU) accepts an
 honest proof of a toy model and rejects tampered ones; the verification runs in a subprocess with
 no visible GPU."""
+import hashlib
+import json
 import os
 import pickle
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
 import numpy as np
 import torch
 from zk import model as mdl, llm, proofio
+from scripts.verify_cpu import export_bundle, load_bundle, verify_bundle
 from tests.tiny import tiny_get
 from tests.test_llm import statement
 
@@ -34,6 +40,8 @@ def prove(path):
     cw = llm.weights_digest(M, sh)
     msgs = llm.prove(M, sh, tokens, targets, C_W=cw)
     llm.verify(M, sh, tokens, targets, msgs, C_W=cw)         # fills the fixed-unit digests (setup)
+    Path(path + ".bundle").write_bytes(export_bundle(M, sh, cw))
+    Path(path + ".statement").write_text(json.dumps(dict(tokens=tokens.tolist(), targets=targets.tolist())))
     _cpu(M)
     for Ly in M.layers:
         _cpu(Ly)
@@ -43,8 +51,47 @@ def prove(path):
     open(path + ".proof", "wb").write(proofio.dumps(msgs))
 
 
-def verify_child(path):
+def reject_bundle(fn, reason):
+    try:
+        fn()
+    except ValueError as error:
+        assert reason in str(error), str(error)
+    else:
+        raise AssertionError(f"expected rejection: {reason}")
+
+
+def verify_bundle_child(path, digest):
+    data = Path(path + ".bundle").read_bytes()
+    proof = Path(path + ".proof").read_bytes()
+    case = json.loads(Path(path + ".statement").read_bytes())
+    with patch.object(mdl, "load_model", side_effect=AssertionError("checkpoint load")), \
+            patch.object(torch, "load", side_effect=AssertionError("checkpoint load")):
+        verify_bundle(data, digest, proof, case)
+        reject_bundle(lambda: load_bundle(data, "00" * 32), "SHA-256 mismatch")
+        reject_bundle(lambda: verify_bundle(data, digest, proof[:-1], case), "truncated")
+
+        for field, reason in (("weight_commitment", "weight commitment differs"),
+                              ("fixed_digests", "fixed unit tab"), ("layers", "invalid dtype")):
+            changed = json.loads(data)
+            if field == "weight_commitment":
+                changed[field] = "00" * 32
+            elif field == "fixed_digests":
+                changed[field]["tab"] = "00" * 32
+            else:
+                changed[field][0]["bias"]["dtype"] = "float64"
+            blob = json.dumps(changed).encode()
+            pinned = hashlib.sha256(blob).hexdigest()
+            reject_bundle(lambda: verify_bundle(blob, pinned, proof, case), reason)
+
+        for field, index in (("tokens", 0), ("targets", -1)):
+            changed = json.loads(Path(path + ".statement").read_bytes())
+            changed[field][0][index] = (changed[field][0][index] + 1) % CFG["V"]
+            reject_bundle(lambda: verify_bundle(data, digest, proof, changed), "lookup grinding")
+
+
+def verify_child(path, bundle_sha256):
     """Runs without a GPU: 0 honest accepted and all tampered rejected."""
+    verify_bundle_child(path, bundle_sha256)
     d = pickle.load(open(path, "rb"))
     d["msgs"] = proofio.loads(open(path + ".proof", "rb").read())
     M = d["M"]
@@ -76,10 +123,11 @@ def test_cpu_verify():
     with tempfile.TemporaryDirectory() as td:
         path = os.path.join(td, "proof.pkl")
         prove(path)
+        bundle_sha256 = hashlib.sha256(Path(path + ".bundle").read_bytes()).hexdigest()
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         env = dict(os.environ, CUDA_VISIBLE_DEVICES="",
                    PYTHONPATH=os.pathsep.join(filter(None, [root, os.environ.get("PYTHONPATH")])))
-        r = subprocess.run([sys.executable, os.path.abspath(__file__), "child", path], env=env, cwd=root,
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), "child", path, bundle_sha256], env=env, cwd=root,
                            capture_output=True, text=True)
         print(r.stdout[-2000:], r.stderr[-2000:])
         assert r.returncode == 0 and "host verifier ok" in r.stdout
@@ -88,6 +136,6 @@ def test_cpu_verify():
 
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "child":
-        verify_child(sys.argv[2])
+        verify_child(sys.argv[2], sys.argv[3])
     else:
         test_cpu_verify()

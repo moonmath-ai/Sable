@@ -276,6 +276,30 @@ The kernels are generated per shape and compiled on first use. With an empty cac
 spends about 25 minutes compiling. Compiled kernels are cached in `~/.cupy/kernel_cache` (or
 `CUPY_CACHE_DIR`; several GB) and reused by later runs.
 
+### Verify from a model registry bundle
+
+The optional CPU entry point takes a trusted bundle in place of a full model checkpoint. A model
+publisher or auditor can export the bundle offline from its own quantized checkpoint. Export uses CUDA
+to recompute the commitments and prints the bundle's SHA-256 digest.
+
+```bash
+python -m scripts.verify_cpu --export-bundle model_FO.pt registry.json --batch 1 --context 4096 --generated 16
+```
+
+The verifier pins the expected digest from the model release or independently rebuilds the bundle.
+Build `expected.json` from the request and reply being checked. Its `tokens` field contains complete
+token rows, including the fed-back output tokens, and `targets` contains the generated-token rows.
+Set `nonce` to the agreed 32-byte hex value if it differs from the zero default. The `.proof` file
+uses the existing `zk.proofio` format.
+
+```bash
+CUDA_VISIBLE_DEVICES= python -m scripts.verify_cpu --verify-bundle registry.json reply.proof expected.json \
+    --bundle-sha256 "$EXPECTED_REGISTRY_SHA256"
+```
+
+Version 1 bundles cover one dense model and proof shape with the default greedy policy and default
+commitment parameters. The existing local benchmark command can also verify proofs with a checkpoint.
+
 ## Reproducing the paper
 
 | Paper section | Command |
