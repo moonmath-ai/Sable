@@ -36,15 +36,23 @@ def main():
     sizes = {"g": B.LOG_GPC + logN, "in": B.LOG_IN + logN, "out": B.LOG_OUT + logN, "tm": NT}
     cells = sum(len(t) << sizes[u] for u, t in units.items())
     print(f"{N} compressions: {cells} committed cells ({cells / N:.0f} per compression)", flush=True)
+    if reps <= 0:
+        return
+
+    # A recursion layer produces its witness on the device. Upload the fixed columns
+    # once before timing, and use them as read-only inputs to each domain proof.
+    doms = [
+        ("g", B.g_domain_wired(N, WG)),
+        ("in", B.in_domain(N, WI)),
+        ("out", B.out_domain(N, WO)),
+        (None, B.expect_domain(out[:, :8])),
+        ("tm", B.table_domain(NT, mult)[0]),
+    ]
     for rep in range(reps):
         tr = Transcript(b"b3bench", D)
         pcs = gpcs.GPCS(tr, True)
         for u, t in units.items():
             pcs.declare(u, [(k, 1, sizes[u]) for k in t])
-        # Upload the fixed domain columns before timing, then reuse them across repetitions.
-        if rep == 0:
-            doms = [("g", B.g_domain_wired(N, WG)), ("in", B.in_domain(N, WI)), ("out", B.out_domain(N, WO)),
-                    (None, B.expect_domain(out[:, :8])), ("tm", B.table_domain(NT, mult)[0])]
         torch.cuda.synchronize()
         t0 = time.time()
         for u, t in units.items():
