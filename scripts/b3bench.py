@@ -41,10 +41,10 @@ def main():
         pcs = gpcs.GPCS(tr, True)
         for u, t in units.items():
             pcs.declare(u, [(k, 1, sizes[u]) for k in t])
-        # the domains' columns are uploaded before timing (in a recursion layer the witness is
-        # generated on the device)
-        doms = [("g", B.g_domain_wired(N, WG)), ("in", B.in_domain(N, WI)), ("out", B.out_domain(N, WO)),
-                (None, B.expect_domain(out[:, :8])), ("tm", B.table_domain(NT, mult)[0])]
+        # Upload the fixed domain columns before timing, then reuse them across repetitions.
+        if rep == 0:
+            doms = [("g", B.g_domain_wired(N, WG)), ("in", B.in_domain(N, WI)), ("out", B.out_domain(N, WO)),
+                    (None, B.expect_domain(out[:, :8])), ("tm", B.table_domain(NT, mult)[0])]
         torch.cuda.synchronize()
         t0 = time.time()
         for u, t in units.items():
