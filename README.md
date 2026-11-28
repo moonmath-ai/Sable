@@ -116,6 +116,32 @@ Run the full test suite on tiny models, including forgery tests that must be rej
 
     pytest                      # or one process per file: python -m tests.<name>
 
+### RTX 5090 on WSL2
+
+The validation runs used one RTX 5090 (32 GB, `sm_120`), Ubuntu 24.04.4 on WSL2, NVIDIA driver 617.14,
+CUDA Toolkit 13.0, Python 3.12.3, PyTorch 2.14.1+cu130 and CuPy 14.2.0. Select the CUDA 13.0 toolkit
+with `CUDA_HOME` and `CUDA_PATH`, and put its `nvcc` and the host `g++` on `PATH`.
+
+    python3 -m venv .venv
+    . .venv/bin/activate
+    python -m pip install -c requirements.txt -e .
+    python -m tests.test_llm
+    python -m tests.test_identical
+
+The two-layer test accepted the proof and rejected both altered outputs in each run. The cold run
+started with empty `CUPY_CACHE_DIR` and `SABLE_BUILD_DIR` caches. The cached run reused both caches in
+a new Python process. Peak PyTorch CUDA allocation was measured with `torch.cuda.max_memory_allocated()`
+after the test.
+
+| Cache state | Proving wall time | Verification wall time | Peak PyTorch CUDA allocation |
+|---|---:|---:|---:|
+| Cold | 490.9 s | 1.0 s | 8.982 GiB |
+| Cached | 6.3 s | 1.1 s | 8.982 GiB |
+
+The four-layer test verified the proof and produced the same SHA-256 digest of the serialized proof in
+all three configurations. This covers default CUDA Graph replay, disabled graph replay, and the host
+sumcheck transcript.
+
 ## Proving a real model
 
 1. Download a supported checkpoint, then quantize it into an F_O model file. The quantization is
