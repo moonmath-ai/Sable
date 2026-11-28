@@ -12,12 +12,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 import torch
 from zk import model as mdl, llm, proofio
-from scripts.verify_cpu import export_bundle, load_bundle, verify_bundle
+from scripts.verify_cpu import _export_main, _verify_main, export_bundle, load_bundle, verify_bundle
 from tests.tiny import tiny_get
 from tests.test_llm import statement
 
+ROOT = Path(__file__).resolve().parents[1]
 CFG = dict(L=2, d=256, nh=4, nkv=2, dh=128, dff=384, V=1024)
 SH = (2, 256, 7, 7, 16)
 if os.environ.get("CPUV_QKNORM"):            # Qwen3-shaped: QK-norm, two heads per column block
@@ -58,6 +60,36 @@ def reject_bundle(fn, reason):
         assert reason in str(error), str(error)
     else:
         raise AssertionError(f"expected rejection: {reason}")
+
+
+def test_bundle_export_rejects_invalid_lengths_before_checkpoint_load(capsys):
+    with patch.object(mdl, "load_model", side_effect=AssertionError("checkpoint load")):
+        with pytest.raises(SystemExit) as error:
+            _export_main(["model.pt", "registry.json", "--context", "128", "--generated", "256"])
+    assert error.value.code == 2
+    assert "generated must not exceed context" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("shape", "reason"), [
+    ([1, 128, 7, 7, 256], "generated must not exceed context"),
+    ([3, 128, 7, 7, 16], "batch must be a positive power of two"),
+    ([1, 64, 7, 7, 16], "context must be at least 128"),
+    ([1, 128, 8, 7, 16], "CB must split"),
+    ([1, 128, 7, 11, 16], "CBV must split"),
+])
+def test_bundle_load_rejects_invalid_shape(shape, reason):
+    cfg = mdl.Cfg(L=2, d=256, nh=2, nkv=1, dh=128, dff=512, V=1024)
+    data = json.dumps(dict(version=1, config=vars(cfg), shape=shape, scalars={}, layers=[],
+                           weight_commitment="", fixed_digests={})).encode()
+    reject_bundle(lambda: load_bundle(data, hashlib.sha256(data).hexdigest()), reason)
+
+
+def test_bundle_cli_checks_digest_before_opening_proof(tmp_path):
+    bundle = tmp_path / "registry.json"
+    bundle.write_bytes(b"{}")
+    argv = [str(bundle), str(tmp_path / "missing.proof"), str(tmp_path / "missing.json"),
+            "--bundle-sha256", "00" * 32]
+    reject_bundle(lambda: _verify_main(argv), "SHA-256 mismatch")
 
 
 def verify_bundle_child(path, digest):
@@ -113,7 +145,7 @@ def verify_child(path, bundle_sha256):
 
 
 def test_cpu_verify_qknorm():
-    r = subprocess.run([sys.executable, os.path.abspath(__file__)], env=dict(os.environ, CPUV_QKNORM="1"),
+    r = subprocess.run([sys.executable, "-m", "tests.test_cpuverify"], cwd=ROOT, env=dict(os.environ, CPUV_QKNORM="1"),
                        capture_output=True, text=True)
     print(r.stdout[-1500:], r.stderr[-1500:])
     assert r.returncode == 0 and "host verifier ok" in r.stdout
@@ -124,11 +156,9 @@ def test_cpu_verify():
         path = os.path.join(td, "proof.pkl")
         prove(path)
         bundle_sha256 = hashlib.sha256(Path(path + ".bundle").read_bytes()).hexdigest()
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        env = dict(os.environ, CUDA_VISIBLE_DEVICES="",
-                   PYTHONPATH=os.pathsep.join(filter(None, [root, os.environ.get("PYTHONPATH")])))
-        r = subprocess.run([sys.executable, os.path.abspath(__file__), "child", path, bundle_sha256], env=env, cwd=root,
-                           capture_output=True, text=True)
+        env = dict(os.environ, CUDA_VISIBLE_DEVICES="")
+        r = subprocess.run([sys.executable, "-m", "tests.test_cpuverify", "child", path, bundle_sha256],
+                           env=env, cwd=ROOT, capture_output=True, text=True)
         print(r.stdout[-2000:], r.stderr[-2000:])
         assert r.returncode == 0 and "host verifier ok" in r.stdout
     print("ok")

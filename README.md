@@ -287,18 +287,38 @@ python -m scripts.verify_cpu --export-bundle model_FO.pt registry.json --batch 1
 ```
 
 The verifier pins the expected digest from the model release or independently rebuilds the bundle.
-Build `expected.json` from the request and reply being checked. Its `tokens` field contains complete
-token rows, including the fed-back output tokens, and `targets` contains the generated-token rows.
-Set `nonce` to the agreed 32-byte hex value if it differs from the zero default. The `.proof` file
-uses the existing `zk.proofio` format.
+Build `expected.json` from the request and reply you want to verify. Each `tokens` row joins the prompt
+with all but the final generated token. Each `targets` row contains the complete reply. The export
+above expects one row with 4,081 prompt tokens and 16 generated tokens.
+
+Save the token IDs from that request and reply as JSON arrays in `prompt_ids.json` and
+`reply_ids.json`.
+
+```python
+import json
+from pathlib import Path
+
+prompt = json.loads(Path("prompt_ids.json").read_text())
+reply = json.loads(Path("reply_ids.json").read_text())
+if len(prompt) != 4081 or len(reply) != 16:
+    raise ValueError("expected 4081 prompt tokens and 16 reply tokens")
+statement = {"tokens": [prompt + reply[:-1]], "targets": [reply]}
+Path("expected.json").write_text(json.dumps(statement), encoding="utf-8")
+```
+
+If the request used a nonzero client nonce, add `nonce` to the statement as a 32-byte hex value.
+The `.proof` file uses the existing `zk.proofio` format.
 
 ```bash
 CUDA_VISIBLE_DEVICES= python -m scripts.verify_cpu --verify-bundle registry.json reply.proof expected.json \
     --bundle-sha256 "$EXPECTED_REGISTRY_SHA256"
 ```
 
-Version 1 bundles cover one dense model and proof shape with the default greedy policy and default
-commitment parameters. The existing local benchmark command can also verify proofs with a checkpoint.
+Version 1 bundles cover one dense model and proof shape with the default greedy policy, zero
+transcript salt, and default commitment parameters. Batch size, context length, and generated length
+must be powers of two. Context must be at least 128 tokens, and generated length cannot exceed it.
+Verification runs on the host and uses the existing Python dependencies, including CuPy, and `g++`.
+The existing local benchmark command can also verify proofs with a checkpoint.
 
 ## Reproducing the paper
 
