@@ -1,7 +1,9 @@
-"""Host verification with the compiled CPU core.
+"""Host verification of a saved proof (scripts/bench_e2e.py with BENCH_SAVE):
+llm.verify(..., cpu=True) uses the compiled CPU core without a GPU.
 
 usage: CUDA_VISIBLE_DEVICES= python -m scripts.verify_cpu PREFIX [REPEAT]
-Loads a local benchmark fixture and verifies REPEAT times (default 2).
+Loads the proof model on the host, the statement, C_W and the fixed-unit digests
+(setup, not timed), then verifies REPEAT times (default 2) and prints each time.
 
 Use --export-bundle --help or --verify-bundle --help for the optional registry
 bundle path, which does not load the full model during verification.
