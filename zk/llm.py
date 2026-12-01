@@ -25,7 +25,7 @@ from . import model as mdl
 from . import tables as tb
 from .proto import Ctx, nbits, const_pt, cat, eq_point, _fev
 from . import logup
-from . import gkr
+from . import gkr, gpcs
 from . import kern
 from . import mlepub
 from .kern import ptr
@@ -2371,7 +2371,7 @@ class Proto:
                 for gi, g in enumerate(gs):
                     H = Wt().att[g]["hist"]
                     for i in range(grp):
-                        m = ctx.chunks.take((tag + dname, gi * grp + i), total)
+                        m = ctx.chunks.take((tag + dname, gi * grp + i), total, exp_only=True)
                         m[base:base + (1 << 23)] += H[i]
                 continue
             db = DB(ctx, tag + dname, 14, idx.numel(), merge=True)
@@ -3291,8 +3291,16 @@ class Proto:
 
     def declare_mult(self, n):
         self.nchunks = n
+        pcs = self.ctx.pcs
+        sparse_rs = self.ctx.P and isinstance(pcs, gpcs.GPCS) and os.environ.get("ZK_EXP_SPARSE_RS", "1") != "0"
         for i in range(n):
-            self.ctx.group(f"mult{i}", [(f"mult{i}", 1, tb.LOG_ROWS)])
+            name = f"mult{i}"
+            self.ctx.group(name, [(name, 1, tb.LOG_ROWS)])
+            if sparse_rs and self.ctx.chunks.exp_only[i]:
+                base, _, size = tb.LAYOUT.ent[tb.EXP]
+                unit = pcs.units[name]
+                c = unit.tclass(name)
+                unit.encode_span = (base >> c, ((base + size - 1) >> c) + 1)
 
     def run(self):
         """Prover: all passes.  Verifier: replay.  Prover-side witness checks are verified once,

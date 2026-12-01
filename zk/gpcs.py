@@ -395,7 +395,7 @@ def noncanon_check():
         raise ValueError("a committed int32 column holds values outside [0, P)")
 
 
-def encode_cols(cols, c, pos=None):
+def encode_cols(cols, c, pos=None, *, out=None):
     """Codewords of the columns; pos (device int64): only those symbols are needed (selective
     last pass, codec.encode_sel)."""
     n = 1 << c
@@ -411,10 +411,40 @@ def encode_cols(cols, c, pos=None):
     _NONCANON[dv] = bad if dv not in _NONCANON else (_NONCANON[dv] | bad)
     if pos is not None:
         return codec.encode_sel(msg, c + 1, pos)
-    return codec.encode(msg, c + 1, 0)
+    return codec.encode(msg, c + 1, 0, out=out)
 
 
-def leaf_pass(cols, c, state=None, qleaf=None):
+def encoded_batches(cols, c, pos=None, span=None):
+    """Yield the original CHUNK-wide hash inputs, optionally at selected symbols. A prover-known
+    half-open span bounds the nonzero columns: RS(0) is zero at every symbol."""
+    for i in range(0, len(cols), CHUNK):
+        batch = cols[i:i + CHUNK]
+        end = i + len(batch)
+        if span is None or (span[0] <= i and end <= span[1]):
+            cw = encode_cols(batch, c, pos)
+            if pos is not None:
+                cw = cw[:, pos].contiguous()
+            yield cw
+            del cw
+            continue
+        lo = min(end, max(i, span[0]))
+        hi = max(i, min(end, span[1]))
+        width = 2 << c if pos is None else pos.numel()
+        rows = torch.empty((len(batch), width), device=_dev(), dtype=torch.int32)
+        rows[:lo - i].zero_()
+        rows[hi - i:].zero_()
+        if lo < hi:
+            dest = rows[lo - i:hi - i]
+            if pos is None:
+                encode_cols(cols[lo:hi], c, out=dest)
+            else:
+                dest.copy_(encode_cols(cols[lo:hi], c, pos)[:, pos])
+            del dest
+        yield rows
+        del rows
+
+
+def leaf_pass(cols, c, state=None, qleaf=None, span=None):
     """Encode one (unit, class) and hash its columns into the leaf states (state: the states of
     the leaves' earlier part, chained; None starts new leaves).  Returns (state, leaf values
     (Q, ncols, 4) or None)."""
@@ -425,8 +455,7 @@ def leaf_pass(cols, c, state=None, qleaf=None):
     vals = []
     if qleaf is not None:
         sym = (qleaf.view(-1, 1) * 4 + torch.arange(4, device=_dev()).view(1, -1)).reshape(-1)
-    for i in range(0, len(cols), CHUNK):
-        cw = encode_cols(cols[i:i + CHUNK], c)
+    for i, cw in enumerate(encoded_batches(cols, c, span=span)):
         leaf_state(cw, state, 1 if (i or chain) else 0)
         if qleaf is not None:
             vals.append(cw[:, sym].reshape(cw.shape[0], -1, 4).permute(1, 0, 2))
@@ -452,6 +481,7 @@ def _emb(a):
 class Unit:
     def __init__(self, name, items, cmax):
         self.name, self.items, self.cmax = name, list(items), cmax
+        self.encode_span = None     # optional prover-only hint for a unit with a single tensor and class
         self.info = {}
         cls = {}
         for tn, K, c0 in self.items:
@@ -826,7 +856,8 @@ class GPCS:
             raise GPCSError(f"pcs: second commitment of {name} (GP1: its caps were sent)")
         if self.prover:
             for c in u.cls:
-                self._mstate[(sid, c)], _ = leaf_pass(u.columns(tensors, c), c, self._mstate.get((sid, c)))
+                self._mstate[(sid, c)], _ = leaf_pass(u.columns(tensors, c), c, self._mstate.get((sid, c)),
+                                                       span=u.encode_span)
         if name != self._members(sid)[-1]:
             return
         self.sent.add(sid)
@@ -1605,12 +1636,10 @@ class GPCS:
                         st = torch.empty((len(need), 8), dtype=torch.int32, device=_dev())
                     cols = u.columns(tensors, c)
                     vals = []
-                    for i in range(0, len(cols), CHUNK):
-                        cw = encode_cols(cols[i:i + CHUNK], c, sym)
-                        sub = cw[:, sym].contiguous()
-                        del cw
+                    for i, sub in enumerate(encoded_batches(cols, c, sym, u.encode_span)):
                         leaf_state(sub, st, 1 if (i or chain) else 0)
                         vals.append(sub.view(sub.shape[0], -1, 4)[:, qp].permute(1, 0, 2))
+                        del sub
                     state[(sid, c)] = st
                     out[(name, c)] = torch.cat(vals, dim=1)
                     if not last[(name, c)]:
@@ -1623,7 +1652,8 @@ class GPCS:
             for c in u.cls:
                 ql = torch.from_numpy(qs >> (NV - c)).pin_memory().cuda(non_blocking=True)
                 # leaves of (set, class): continued across the set's units
-                state[(sid, c)], out[(name, c)] = leaf_pass(u.columns(tensors, c), c, state.get((sid, c)), ql)
+                state[(sid, c)], out[(name, c)] = leaf_pass(u.columns(tensors, c), c, state.get((sid, c)), ql,
+                                                           span=u.encode_span)
                 if not last[(name, c)]:
                     continue
                 for tid in self._set_trees(sid):
