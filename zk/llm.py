@@ -2367,12 +2367,12 @@ class Proto:
                 # multiplicities of the softmax lookups from the witness's histogram of x: the
                 # same chunks, in the order tables.count takes them, without rebuilding the columns
                 total = idx.numel() << 14
-                base = tb.LAYOUT.ent[tb.EXP][0]
+                base, _, size = tb.LAYOUT.ent[tb.EXP]
                 for gi, g in enumerate(gs):
                     H = Wt().att[g]["hist"]
                     for i in range(grp):
                         m = ctx.chunks.take((tag + dname, gi * grp + i), total, exp_only=True)
-                        m[base:base + (1 << 23)] += H[i]
+                        m[base:base + size] += H[i]
                 continue
             db = DB(ctx, tag + dname, 14, idx.numel(), merge=True)
             if gate:
