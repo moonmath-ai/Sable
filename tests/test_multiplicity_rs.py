@@ -5,30 +5,28 @@ import pytest
 import torch
 
 from zk import ext, gpcs, llm, logup, model, proofio, rs, tables
+from zk.domain import Domain
 from zk.field import Ext, P
-from zk.poly import Poly
 from zk.proto import Ctx
+from zk.sumcheck import Tab
 from zk.transcript import Transcript
 
 
 def test_exp_chunk_writers(monkeypatch):
-    # Real take()/count()/group(), with a small host histogram in place of the GPU counters.
+    # Two four-row lookups fit per chunk. Only the CUDA counter and its side-stream storage are stubbed.
     monkeypatch.setattr(ext, "CPU", [True])
     ctx = Ctx("commit", None)
-    chunks = ctx.chunks = logup.Chunks(limit=2)
+    chunks = ctx.chunks = logup.Chunks(limit=8)
     monkeypatch.setattr(tables, "LOG_ROWS", 4)
     monkeypatch.setattr(tables, "_DEV", ())
     monkeypatch.setattr(tables, "_count_group", lambda *args: None)
     monkeypatch.setattr(chunks, "_close", lambda: chunks.store.append(None) if chunks.cur is not None else None)
-    exp = Poly.const(tables.EXP)
-    col = SimpleNamespace(data=torch.zeros(1), kind=0, c=0, shared=False)
-    tags = [exp, exp, exp, Poly.var(0)]
-    dom = SimpleNamespace(name="test", n=0, K=1, lookups=[(t, [exp], None) for t in tags],
-                          dyn=[False] * len(tags), cols=[col])
-    tables.count(dom, chunks, lambda *args, **kwargs: None)
-    chunks.take(("hist", 0), 2, exp_only=True)
-    chunks.take(("other", 0), 1)
-    chunks.take(("hist", 1), 1, exp_only=True)
+    dom = Domain("test", n=2)
+    tag_column = dom.col("tag", torch.full((4,), tables.EXP, dtype=torch.int32))
+    exp = tables.EXP
+    for tag in [exp, exp, exp, tag_column, exp, exp, tables.STAR8, exp]:
+        dom.lookup(tag, 0)
+    tables.count(dom, chunks, Tab)
     assert chunks.exp_only == [True, False, True, False]
 
     # Restore the real Qwen table dimensions; the support straddles columns 4 and 5.
