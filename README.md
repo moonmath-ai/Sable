@@ -281,9 +281,10 @@ spends about 25 minutes compiling. Compiled kernels are cached in `~/.cupy/kerne
 The optional CPU entry point verifies a main proof using a trusted bundle in place of a full model
 checkpoint. zk-Sable per-client proofs already verify without weights. A model publisher or auditor
 can export the bundle offline from its own quantized checkpoint. Export uses CUDA to recompute the
-commitments and prints the bundle's SHA-256 digest. Use the same `ZK_HASH`
-(`blake3` or `poseidon2`) when exporting the bundle, generating the proof and verifying it;
-commitments depend on the selected hash. Leave the `ZK_MERKLE` ablation unset.
+commitments and prints the bundle's SHA-256 digest. The bundle records the transcript hash,
+Merkle hash, commitment parameters and proof layout settings. Verification rejects a bundle
+whose settings do not match the running process. Use the same settings when exporting the bundle,
+generating the proof and verifying it. Bundles made before these fields were added must be re-exported.
 
 ```bash
 python -m scripts.verify_cpu --export-bundle model_FO.pt registry.json --batch 1 --context 4096 --generated 16

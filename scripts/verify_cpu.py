@@ -20,12 +20,40 @@ from pathlib import Path
 
 import torch
 
-from zk import model as mdl, llm, proofio, ext
+from zk import model as mdl, llm, proofio, ext, gpcs, mhash, proto
 
 
 _CONFIG_KEYS = set("L d nh nkv dh dff V theta qk_norm qkv_bias moe down_b".split())
 _LAYER_INTS = set("E Kco eVmax eWd eWo eWu".split())
-_BUNDLE_KEYS = set("version config scalars layers shape weight_commitment fixed_digests".split())
+_BUNDLE_KEYS = set("version config scalars layers shape weight_commitment fixed_digests "
+                   "transcript_hash commitment_parameters proof_parameters".split())
+
+
+def _runtime_parameters():
+    # GPCS binds its defaults at definition time; read the values its constructor
+    # actually uses, rather than environment variables or mutable module constants.
+    cmax, queries, grind = gpcs.GPCS.__init__.__defaults__
+    return dict(
+        transcript_hash="poseidon2" if mhash.TR_P2 else "blake3",
+        commitment_parameters=dict(merkle_hash=mhash.MODE[0], cmax=cmax, queries=queries, grind=grind,
+                                   merge_trees=llm.MERGE_TREES, weight_padding=llm.W_PACK_PAD,
+                                   pack_padding=proto.PACK_PAD, pack_absolute=proto.PACK_ABS),
+        proof_parameters=dict(extension_degree=llm.verify.__defaults__[0], mlp_slice=llm.MLP_SLICE,
+                              attention_split=llm.ATT_SPLIT, attention_merge=llm.ATT_MERGE,
+                              tile_merge=llm.TILE_MERGE_G),
+    )
+
+
+def _check_parameters(bundle):
+    for group, expected in _runtime_parameters().items():
+        actual = bundle[group]
+        if isinstance(expected, dict):
+            _keys(actual, expected, group.replace("_", " "))
+            for name, value in expected.items():
+                if type(actual[name]) is not type(value) or actual[name] != value:
+                    raise ValueError(f"registry bundle {group.replace('_', ' ')} mismatch: {name}")
+        elif type(actual) is not type(expected) or actual != expected:
+            raise ValueError(f"registry bundle {group.replace('_', ' ')} mismatch")
 
 
 def _keys(obj, expected, label):
@@ -143,7 +171,7 @@ def export_bundle(M, sh, commitment):
             values[name] = value
         _read_layer(values, fields)
         layers.append(values)
-    bundle = dict(version=1, config=vars(cfg), shape=shape, layers=layers,
+    bundle = dict(version=1, config=vars(cfg), shape=shape, layers=layers, **_runtime_parameters(),
                   scalars={k: getattr(M, k) for k in mdl._MODEL_SCALARS}, weight_commitment=commitment.hex(),
                   fixed_digests={k: llm.fixed_digest(M, sh, 0, k).hex() for k in llm.FIXED_UNITS})
     return json.dumps(bundle, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
@@ -157,6 +185,7 @@ def load_bundle(data, expected_sha256):
     _keys(bundle, _BUNDLE_KEYS, "registry bundle")
     if type(bundle["version"]) is not int or bundle["version"] != 1:
         raise ValueError("unsupported registry bundle version")
+    _check_parameters(bundle)
     M = mdl.QModel(_config(bundle["config"]))
     shape = _vector(bundle["shape"], 5, "proof shape")
     _validate_shape(M.cfg, *shape)
