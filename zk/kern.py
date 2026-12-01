@@ -4,7 +4,6 @@ import os
 import contextlib
 import hashlib
 import numpy as np
-import cupy as cp
 import torch
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -97,6 +96,8 @@ def _prepare(src, D, fast, tr_p2=None):
 def compile_module(src, D, name_hint="k", fast=False):
     """fast: NVVM fast-compile mode (about 10x quicker to build, slower code); for kernels
     whose launches are small, e.g. sumchecks over per-row domains."""
+    import cupy as cp
+
     src, opts, key = _prepare(src, D, fast)
     fast = key[3]
     if key in _CACHE:
