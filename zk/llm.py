@@ -3299,6 +3299,7 @@ class Proto:
             if sparse_rs and self.ctx.chunks.exp_only[i]:
                 base, _, size = tb.LAYOUT.ent[tb.EXP]
                 unit = pcs.units[name]
+                assert len(unit.cls) == 1
                 c = unit.tclass(name)
                 unit.encode_span = (base >> c, ((base + size - 1) >> c) + 1)
 
