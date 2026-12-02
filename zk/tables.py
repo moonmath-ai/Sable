@@ -332,7 +332,7 @@ def count(dom, chunks, Tab):
         if group and not chunks.fits(total):
             _count_group(dom, cols, *group)
             group = []
-        m = chunks.take((dom.name, i), total)
+        m = chunks.take((dom.name, i), total, exp_only=dom.lookups[i][0].t == {(): EXP})
         if group:
             group[1].append(i)
         else:
