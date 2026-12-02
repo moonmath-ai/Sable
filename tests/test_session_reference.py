@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import torch
 
@@ -38,10 +39,11 @@ def main():
                     qk_norm=True, qkv_bias=False)
     network = model.quantize_weights(cfg, tiny_get(cfg, device="cpu"))
     model.calibrate(network, torch.randint(cfg.V, (1, 256), generator=torch.Generator().manual_seed(1)))
-    cos, sin = model.rope_tables(cfg, 257)
     rng = torch.Generator().manual_seed(27)
     first_prompt = torch.randint(cfg.V, (113,), generator=rng)
     second_input = torch.randint(cfg.V, (112,), generator=rng)
+    max_rows = first_prompt.numel() + GENERATED + second_input.numel() + GENERATED
+    cos, sin = model.rope_tables(cfg, max_rows)
     saved = [{} for _ in network.layers]
     first_logits = forward_rows(network, first_prompt, cos, sin, saved, 0)
     first_reply = greedy(network, first_logits, cos, sin, saved, first_prompt.numel())
@@ -57,7 +59,7 @@ def main():
     resumed = forward_rows(network, new_rows, cos, sin, saved, offset)
     torch.testing.assert_close(resumed, expected[offset:], rtol=0, atol=0)
     reply = greedy(network, resumed, cos, sin, saved, prompt.numel())
-    reference_reply = greedy(network, expected, cos, sin, fresh, prompt.numel())
+    reference_reply = model.generate(network, prompt, GENERATED, max_rows)
     torch.testing.assert_close(reply, reference_reply, rtol=0, atol=0)
     other_prompt = torch.randint(cfg.V, (offset,), generator=rng)
     other = [{} for _ in network.layers]
@@ -70,7 +72,12 @@ def main():
 def test_qwen3_two_turn_reference():
     # Reference-model lookup tables are process-global, so isolate CPU mode from GPU tests.
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="")
-    subprocess.run([sys.executable, "-m", "tests.test_session_reference"], env=env, check=True)
+    subprocess.run(
+        [sys.executable, "-m", "tests.test_session_reference"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        check=True,
+    )
 
 
 if __name__ == "__main__":
