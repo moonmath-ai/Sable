@@ -7,12 +7,12 @@ def tiny_cfg():
     return mdl.Cfg(L=2, d=256, nh=4, nkv=2, dh=64, dff=512, V=1024)
 
 
-def tiny_get(cfg, seed=0):
+def tiny_get(cfg, seed=0, *, device="cuda"):
     g = torch.Generator(device="cpu").manual_seed(seed)
     W = {}
 
     def r(*shape, s=0.05):
-        return (torch.randn(*shape, generator=g) * s).cuda()
+        return (torch.randn(*shape, generator=g) * s).to(device)
     W["model.embed_tokens.weight"] = r(cfg.V, cfg.d, s=1.0)
     for li in range(cfg.L):
         p = f"model.layers.{li}."
