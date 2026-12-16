@@ -18,7 +18,8 @@ SABLE_HF_SNAPSHOT / SABLE_DATA for the wiki prompts (see scripts/paths.py), BENC
 save the verified proof, its statement and the fixed-unit digests to this path prefix, for the host
 verifier scripts/verify_cpu.py).
 
-One JSON record per proof: shape, prompt kind, theta, warmup flag, prove time (s), proof size (MiB),
+One JSON record per statement (C_W and the SHA-256 of the tokens and targets: compare them across runs, since
+verify is relative to the run's own C_W), one with the SHA-256 of a saved proof, and one per proof: shape, prompt kind, theta, warmup flag, prove time (s), proof size (MiB),
 peak GPU memory allocated by PyTorch (GiB), peak resident host memory of the process (GiB, VmHWM,
 reset before each proof), static lookups and their chunks, and the per-phase times of llm.LAST.
 Linux only (host memory is read from /proc)."""
@@ -108,6 +109,12 @@ def record(out, rec):
         f.write(json.dumps(rec) + "\n")
 
 
+def tsha(t):
+    """SHA-256 of a token tensor (int64, little endian)."""
+    import hashlib
+    return hashlib.sha256(t.to(torch.int64).cpu().numpy().tobytes()).hexdigest()
+
+
 def save(path, M, sh, tokens, targets, pb, cw, theta, nc):
     """The verifier's inputs: statement and setup (C_W, the fixed-unit digests a verifier holds as
     constants) as a pickle, the proof pb (byte format, as serialized when the prover returned it)."""
@@ -159,6 +166,8 @@ def main():
             torch.cuda.empty_cache()
             print(f"{spec}: decode {time.time() - t1:.0f}s", flush=True)
         tokens, targets = decoded[kind, theta]
+        # the run's inputs: verify below is relative to this C_W and this statement, so compare them across runs
+        record(out, dict(B=B, S=S, kind=kind, theta=theta, c_w=cw.hex(), tokens_sha=tsha(tokens), targets_sha=tsha(targets)))
         for i in range(count + (1 if first else 0)):
             torch.cuda.reset_peak_memory_stats()
             rss_reset()
@@ -178,6 +187,8 @@ def main():
                 llm.verify(M, sh, tokens, targets, msgs, C_W=cw, policy=policy, nc=nc)
                 record(out, dict(B=B, S=S, kind=kind, theta=theta, verify_gpu=round(time.time() - t1, 1)))
                 if pb is not None:
+                    import hashlib
+                    record(out, dict(B=B, S=S, kind=kind, theta=theta, proof_sha=hashlib.sha256(pb).hexdigest()))
                     if proofio.dumps(msgs) != pb:
                         print("WARNING: proof messages changed between prove and the end of verify", flush=True)
                     save(os.environ["BENCH_SAVE"], M, sh, tokens, targets, pb, cw, theta, nc)
