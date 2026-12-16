@@ -142,7 +142,7 @@ class _nv:
 def _k(D):
     if D not in _KM:
         m = kern.file_module("gpcs.cu", D)
-        _KM[D] = {n: m.get_function(n) for n in ("lincomb", "leaf_chunk", "cols_fold")}
+        _KM[D] = {n: m.get_function(n) for n in ("lincomb", "leaf_chunk", "cols_fold", "noncanon")}
     return _KM[D]
 
 
@@ -384,7 +384,16 @@ def _itw2(G, n, level):
     return _ITW[key]
 
 
-_NONCANON = {}       # device: a committed int32 column had a value outside [0, P) (checked at finish)
+_NONCANON = {}       # device: int32 flag, nonzero if a committed int32 column had a value outside [0, P)
+
+
+def _note_noncanon(msg):
+    """Set the device's flag if msg (contiguous int32, device) holds a value outside [0, P).  One kernel that reads
+    msg once: torch comparisons over msg would cost about a quarter of its encoding (read at the PCS finish)."""
+    dv = torch.cuda.current_device()
+    if dv not in _NONCANON:
+        _NONCANON[dv] = torch.zeros(1, dtype=torch.int32, device=msg.device)
+    kern.launch(_k(DQ)["noncanon"], _grid(msg.numel()), NT, [ptr(msg), i64(msg.numel()), ptr(_NONCANON[dv])])
 
 
 def noncanon_check():
@@ -406,9 +415,7 @@ def encode_cols(cols, c, pos=None, *, out=None):
         msg = torch.zeros((len(cols), n), dtype=torch.int32, device=_dev())
         for k, x in enumerate(cols):
             msg[k, :x.numel()] = x
-    bad = ((msg < 0) | (msg >= P)).any()
-    dv = torch.cuda.current_device()
-    _NONCANON[dv] = bad if dv not in _NONCANON else (_NONCANON[dv] | bad)
+    _note_noncanon(msg)
     if pos is not None:
         return codec.encode_sel(msg, c + 1, pos)
     return codec.encode(msg, c + 1, 0, out=out)

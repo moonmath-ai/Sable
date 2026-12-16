@@ -484,6 +484,7 @@ class Rank:
         self.gt = gt.GTab(M)
         self.gt.use()
         self.ctx = Ctx("commit", Transcript(b"rank%d" % self.rank, 4), 4)
+        self.ctx.chunks.shared = True       # handed to the coordinator (commit)
         self.pr = GLMProof(self.ctx, M, self.gt, self.toks, self.targets, cb=self.cb)
         self.pr.declare()
         # the coordinator's NV includes the LogUp multiplicity units (class min(LOG_ROWS, cmax)), which

@@ -30,8 +30,9 @@ GLM_DYN_LIMIT = int(2 ** 31.5)
 
 
 class Chunks:
-    def __init__(self, limit=LIMIT):
+    def __init__(self, limit=LIMIT, shared=False):
         self.limit = limit
+        self.shared = shared        # the host copies go to another process (glmdist): shared memory, slower to set up
         self.cur, self.cur_n = None, 0
         self.store = []              # (uint8 host, exc idx, exc vals)
         self.assign = {}             # (domain, lookup) -> chunk
@@ -79,7 +80,7 @@ class Chunks:
                 self._side.wait_event(ev)
                 m.record_stream(self._side)
                 big = (m >= 255).nonzero().view(-1)          # syncs the side stream only
-                u8 = _shared_host(m.numel())
+                u8 = _shared_host(m.numel()) if self.shared else torch.empty(m.numel(), dtype=torch.uint8, pin_memory=True)
                 u8.copy_(m.clamp(max=255).to(torch.uint8), non_blocking=True)
                 self.store[i] = (u8, big.cpu().pin_memory(), m[big].cpu().pin_memory())
                 self._side.synchronize()

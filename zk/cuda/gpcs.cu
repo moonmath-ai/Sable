@@ -7,6 +7,13 @@
 #define GSTRIDE ((int64_t)gridDim.x * blockDim.x)
 #define LC_MAX 128
 
+// *flag = 1 if any of x[0..n) is not a canonical field value; read as uint32, a negative int32 is >= 2^31 > p.
+extern "C" __global__ void noncanon(const uint32_t* __restrict__ x, int64_t n, int* __restrict__ flag) {
+  uint32_t bad = 0;
+  for (int64_t i = GID; i < n; i += GSTRIDE) bad |= (uint32_t)(x[i] >= MP);
+  if (bad) *flag = 1;       // every writer stores the same value
+}
+
 // acc[i] += sum_k coef_k * col_k[i] for i < len_k (columns: base field).  lens[k] bits 56..: the
 // column's element kind, 0 int32 field values, 1 int16 / 2 int8 signed representatives (x < 0: x + p).
 #define LC_LEN ((1ll << 56) - 1)
