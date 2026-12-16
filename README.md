@@ -52,6 +52,9 @@ These are per-proof costs. The one-time costs per model and shape (recording lay
 setting up the verification keys) are reported separately in the paper. The logs of the measured runs and
 the scripts that produced them are in [`results/zk-campaigns/`](results/zk-campaigns/).
 
+The Qwen main-proof times were measured before the final 2.0.0 code merge. On Qwen3-32B at 1 x 4K, the released
+prover measured 149.2 s, against the 143.0 s listed. The times will be updated with the next release.
+
 ### Running the recursion pipeline
 
 The pipeline starts from a main proof saved with Poseidon2:
