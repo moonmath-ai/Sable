@@ -28,6 +28,7 @@ def _id(env):
 
 def test_settings_enter_identity():
     base = _id({})
+    assert _id({"ZK_EXP_SPARSE_RS": "0"}) == base
     assert _id({"ZK_L1GPU": "1", "ZK_L1RESIDENT": "1", "ZK_MEMLOG": "1", "ZK_WD_SILENT": "10800"}) == base
     for k, v in (("ZK_ALG_CONST_OK", "1"), ("ZK_LOGUP_GRIND", "0"), ("ZK_LAYER_MERGE", "0"), ("ZK_HASH", "poseidon2"),
                  ("ZK_SOMETHING_NEW", "1")):

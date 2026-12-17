@@ -36,6 +36,7 @@ class Chunks:
         self.store = []              # (uint8 host, exc idx, exc vals)
         self.assign = {}             # (domain, lookup) -> chunk
         self.sizes = []
+        self.exp_only = []           # prover hint: every writer in this chunk counts only EXP rows
         self._pending, self._side = [], None
         self.total = 0                 # static lookups taken (statistics)
 
@@ -43,12 +44,14 @@ class Chunks:
         """take(cnt) stays in the current chunk."""
         return self.cur is not None and self.cur_n + cnt <= self.limit
 
-    def take(self, key, cnt):
+    def take(self, key, cnt, *, exp_only=False):
         assert cnt <= self.limit and key not in self.assign
         if self.cur is None or self.cur_n + cnt > self.limit:
             self._close()
             self.cur = torch.zeros(1 << tb.LOG_ROWS, dtype=torch.int32, device=_dev())
             self.cur_n = 0
+            self.exp_only.append(True)
+        self.exp_only[-1] &= exp_only
         self.cur_n += cnt
         self.total += cnt
         self.assign[key] = len(self.store)
