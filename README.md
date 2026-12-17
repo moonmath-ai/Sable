@@ -52,8 +52,14 @@ These are per-proof costs. The one-time costs per model and shape (recording lay
 setting up the verification keys) are reported separately in the paper. The logs of the measured runs and
 the scripts that produced them are in [`results/zk-campaigns/`](results/zk-campaigns/).
 
-The Qwen main-proof times were measured before the final 2.0.0 code merge. On Qwen3-32B at 1 x 4K, the released
-prover measured 149.2 s, against the 143.0 s listed. The times will be updated with the next release.
+The main-proof times were measured before the final 2.0.0 code merge. The current prover, timed again at all
+twelve configurations, is within 5% of the listed times (Qwen3-32B at 4 x 4K was repeated after a first run that
+was 14% slower). The recursion was not timed again.
+
+The current code has a new code identity. Caches and keys recorded with release 2.0.0 (layer-1 records, shape
+preparations, verification keys) are refused and must be made again. The prover changes since 2.0.0 were checked
+for GLM-5.3-Flash on a tiny model only, where the proofs are byte-identical. A full-size GLM-5.3-Flash proof was
+not repeated.
 
 ### Running the recursion pipeline
 
